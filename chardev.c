@@ -16,6 +16,7 @@
 #include <linux/version.h>
 #include <linux/debugfs.h>
 #include <linux/proc_fs.h>
+#include <linux/seq_file.h>
 
 #include "chardev_private.h"
 #include "device.h"
@@ -36,6 +37,7 @@ static long tt_cdev_ioctl(struct file *, unsigned int, unsigned long);
 static int tt_cdev_mmap(struct file *, struct vm_area_struct *);
 static int tt_cdev_open(struct inode *, struct file *);
 static int tt_cdev_release(struct inode *, struct file *);
+static void tt_cdev_show_fdinfo(struct seq_file *, struct file *);
 
 static struct file_operations chardev_fops = {
 	.owner = THIS_MODULE,
@@ -43,6 +45,7 @@ static struct file_operations chardev_fops = {
 	.mmap = tt_cdev_mmap,
 	.open = tt_cdev_open,
 	.release = tt_cdev_release,
+	.show_fdinfo = tt_cdev_show_fdinfo,
 };
 
 int init_char_driver(unsigned int max_devices)
@@ -722,6 +725,31 @@ static int tt_cdev_release(struct inode *inode, struct file *file)
 	kfree(file->private_data);
 	file->private_data = NULL;
 	return 0;
+}
+
+static void tt_cdev_show_fdinfo(struct seq_file *m, struct file *f)
+{
+	struct chardev_private *priv = f->private_data;
+	struct tenstorrent_device *tt_dev = priv->device;
+	struct dmabuf *buf;
+	struct pinned_page_range *pin;
+	u64 dma_mem = 0;
+	u64 pinned_mem = 0;
+	int bkt;
+
+	mutex_lock(&priv->mutex);
+
+	hash_for_each(priv->dmabufs, bkt, buf, hash_chain)
+		dma_mem += buf->size;
+
+	list_for_each_entry(pin, &priv->pinnings, list)
+		pinned_mem += (u64)pin->page_count << PAGE_SHIFT;
+
+	mutex_unlock(&priv->mutex);
+
+	seq_printf(m, "tenstorrent-device:\t%u\n", tt_dev->ordinal);
+	seq_printf(m, "tenstorrent-memory-dmabuf:\t%llu\n", dma_mem);
+	seq_printf(m, "tenstorrent-memory-pinned:\t%llu\n", pinned_mem);
 }
 
 struct chardev_private *get_tenstorrent_priv(struct file *f)
