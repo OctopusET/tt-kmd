@@ -190,8 +190,26 @@ int pids_proc_show(struct seq_file *s, void *v)
 	struct chardev_private *priv;
 
 	mutex_lock(&tt_dev->chardev_mutex);
-	list_for_each_entry(priv, &tt_dev->open_fds_list, open_fd)
-		seq_printf(s, "%d\n", pid_vnr(priv->pid));
+	list_for_each_entry(priv, &tt_dev->open_fds_list, open_fd) {
+		struct dmabuf *buf;
+		struct pinned_page_range *pin;
+		u64 dma_mem = 0;
+		u64 pinned_mem = 0;
+		int bkt;
+
+		if (!mutex_trylock(&priv->mutex)) {
+			seq_printf(s, "%d\t0\t0\n", pid_vnr(priv->pid));
+			continue;
+		}
+		hash_for_each(priv->dmabufs, bkt, buf, hash_chain)
+			dma_mem += buf->size;
+		list_for_each_entry(pin, &priv->pinnings, list)
+			pinned_mem += (u64)pin->page_count << PAGE_SHIFT;
+		mutex_unlock(&priv->mutex);
+
+		seq_printf(s, "%d\t%llu\t%llu\n",
+			   pid_vnr(priv->pid), dma_mem, pinned_mem);
+	}
 	mutex_unlock(&tt_dev->chardev_mutex);
 
 	return 0;
